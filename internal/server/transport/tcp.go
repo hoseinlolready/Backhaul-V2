@@ -10,10 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/musix/backhaul/internal/utils"
-	"github.com/musix/backhaul/internal/utils/handlers"
-	"github.com/musix/backhaul/internal/utils/network"
-	"github.com/musix/backhaul/internal/web"
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils"
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils/handlers"
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils/network"
 
 	"github.com/sirupsen/logrus"
 )
@@ -29,23 +28,16 @@ type TcpTransport struct {
 	reqNewConnChan chan struct{}
 	controlChannel net.Conn
 	restartMutex   sync.Mutex
-	usageMonitor   *web.Usage
-	rtt            int64 // in ms, for UDP
 }
 
 type TcpConfig struct {
+	GREInterface  string
 	BindAddr      string
 	Token         string
-	SnifferLog    string
-	TunnelStatus  string
 	Ports         []string
 	Nodelay       bool
-	Sniffer       bool
 	KeepAlive     time.Duration
-	Heartbeat     time.Duration // in seconds
 	ChannelSize   int
-	WebPort       int
-	AcceptUDP     bool
 	MSS           int
 	SO_RCVBUF     int
 	SO_SNDBUF     int
@@ -67,26 +59,17 @@ func NewTCPServer(parentCtx context.Context, config *TcpConfig, logger *logrus.L
 		localChannel:   make(chan LocalTCPConn, config.ChannelSize),
 		reqNewConnChan: make(chan struct{}, config.ChannelSize),
 		controlChannel: nil, // will be set when a control connection is established
-		usageMonitor:   web.NewDataStore(fmt.Sprintf(":%v", config.WebPort), ctx, config.SnifferLog, config.Sniffer, &config.TunnelStatus, logger),
-		rtt:            0,
 	}
 
 	return server
 }
 
 func (s *TcpTransport) Start() {
-	s.config.TunnelStatus = "Disconnected (TCP)"
-
-	if s.config.WebPort > 0 {
-		go s.usageMonitor.Monitor()
-	}
-
 	go s.tunnelListener()
 
 	s.channelHandshake()
 
 	if s.controlChannel != nil {
-		s.config.TunnelStatus = "Connected (TCP)"
 
 		numCPU := runtime.NumCPU()
 		if numCPU > 4 {
@@ -135,8 +118,6 @@ func (s *TcpTransport) Restart() {
 	s.tunnelChannel = make(chan net.Conn, s.config.ChannelSize)
 	s.localChannel = make(chan LocalTCPConn, s.config.ChannelSize)
 	s.reqNewConnChan = make(chan struct{}, s.config.ChannelSize)
-	s.usageMonitor = web.NewDataStore(fmt.Sprintf(":%v", s.config.WebPort), ctx, s.config.SnifferLog, s.config.Sniffer, &s.config.TunnelStatus, s.logger)
-	s.config.TunnelStatus = ""
 	s.controlChannel = nil
 
 	// set the log level again
@@ -177,7 +158,7 @@ func (s *TcpTransport) channelHandshake() {
 			conn.SetReadDeadline(time.Time{})
 
 			if msg != s.config.Token {
-				s.logger.Warnf("invalid security token received: %s", msg)
+				s.logger.Warn("invalid security token received")
 				conn.Close()
 				continue
 			}
@@ -198,9 +179,6 @@ func (s *TcpTransport) channelHandshake() {
 }
 
 func (s *TcpTransport) channelHandler() {
-	ticker := time.NewTicker(s.config.Heartbeat)
-	defer ticker.Stop()
-
 	// Channel to receive the message or error
 	messageChan := make(chan byte, 1)
 
@@ -223,15 +201,6 @@ func (s *TcpTransport) channelHandler() {
 		}
 	}()
 
-	// RTT measurment
-	rtt := time.Now()
-	err := utils.SendBinaryByte(s.controlChannel, utils.SG_RTT)
-	if err != nil {
-		s.logger.Error("failed to send RTT signal, attempting to restart server...")
-		go s.Restart()
-		return
-	}
-
 	for {
 		select {
 		case <-s.ctx.Done():
@@ -246,15 +215,6 @@ func (s *TcpTransport) channelHandler() {
 				return
 			}
 
-		case <-ticker.C:
-			err := utils.SendBinaryByte(s.controlChannel, utils.SG_HB)
-			if err != nil {
-				s.logger.Error("failed to send heartbeat signal")
-				go s.Restart()
-				return
-			}
-			s.logger.Trace("heartbeat signal sent successfully")
-
 		case message, ok := <-messageChan:
 			if !ok {
 				s.logger.Error("channel closed, likely due to an error in TCP read")
@@ -265,11 +225,6 @@ func (s *TcpTransport) channelHandler() {
 				s.logger.Warn("control channel has been closed by the client")
 				go s.Restart()
 				return
-
-			} else if message == utils.SG_RTT {
-				measureRTT := time.Since(rtt)
-				s.rtt = measureRTT.Milliseconds()
-				s.logger.Infof("Round Trip Time (RTT): %d ms", s.rtt)
 			}
 		}
 	}
@@ -283,7 +238,7 @@ func (s *TcpTransport) tunnelListener() {
 		s.config.SO_SNDBUF,
 		s.config.MSS,
 		s.config.KeepAlive,
-		!s.config.Nodelay,
+		!s.config.Nodelay, s.config.GREInterface,
 	)
 	if err != nil {
 		s.logger.Fatalf("failed to start listener on %s: %v", s.config.BindAddr, err)
@@ -451,11 +406,6 @@ func (s *TcpTransport) startListeners(localAddr, remoteAddr string) {
 	// Start TCP listener
 	go s.localListener(localAddr, remoteAddr)
 
-	// Start UDP listener if configured
-	if s.config.AcceptUDP {
-		go s.udpListener(localAddr, remoteAddr)
-	}
-
 	s.logger.Debugf("Started listening on %s, forwarding to %s", localAddr, remoteAddr)
 }
 
@@ -554,7 +504,7 @@ func (s *TcpTransport) handleLoop() {
 					}
 
 					// Handle data exchange between connections
-					go handlers.TCPConnectionHandler(s.ctx, s.config.ProxyProtocol, localConn.conn, tunnelConn, s.logger, s.usageMonitor, localConn.conn.LocalAddr().(*net.TCPAddr).Port, s.config.Sniffer)
+					go handlers.TCPConnectionHandler(s.ctx, s.config.ProxyProtocol, localConn.conn, tunnelConn, s.logger)
 					break loop
 
 				}

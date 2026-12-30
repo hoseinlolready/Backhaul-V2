@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-func TcpDialer(ctx context.Context, remoteAddress string, localSrc string, timeout time.Duration, keepAlive time.Duration, nodelay bool, retry int, SO_RCVBUF int, SO_SNDBUF, mss int) (*net.TCPConn, error) {
+func TcpDialer(ctx context.Context, remoteAddress string, device string, timeout time.Duration, keepAlive time.Duration, nodelay bool, retry int, SO_RCVBUF int, SO_SNDBUF, mss int) (*net.TCPConn, error) {
 	var tcpConn *net.TCPConn
 	var err error
 
@@ -17,7 +17,7 @@ func TcpDialer(ctx context.Context, remoteAddress string, localSrc string, timeo
 
 	for i := 0; i < retries; i++ {
 		// Attempt to establish a TCP connection
-		tcpConn, err = attemptTcpDialer(ctx, remoteAddress, localSrc, timeout, keepAlive, nodelay, SO_RCVBUF, SO_SNDBUF, mss)
+		tcpConn, err = attemptTcpDialer(ctx, remoteAddress, device, timeout, keepAlive, nodelay, SO_RCVBUF, SO_SNDBUF, mss)
 		if err == nil {
 			// Connection successful
 			return tcpConn, nil
@@ -40,7 +40,7 @@ func TcpDialer(ctx context.Context, remoteAddress string, localSrc string, timeo
 func attemptTcpDialer(
 	ctx context.Context,
 	remoteAddress string,
-	localSrc string,
+	device string,
 	timeout time.Duration,
 	keepAlive time.Duration,
 	nodelay bool,
@@ -55,17 +55,12 @@ func attemptTcpDialer(
 		return nil, fmt.Errorf("DNS resolution: %v", err)
 	}
 
-	var localTCPAddr *net.TCPAddr
-	if localSrc != "" {
-		localTCPAddr, err = net.ResolveTCPAddr("tcp", localSrc)
-		if err != nil {
-			return nil, fmt.Errorf("failed to resolve local address: %v", err)
-		}
-	}
-
 	// Options
 	dialer := &net.Dialer{
 		Control: func(network, address string, s syscall.RawConn) error {
+			if err := DeviceControl(device)(network, address, s); err != nil {
+				return err
+			}
 			err := ReusePortControl(network, address, s)
 			if err != nil {
 				return err
@@ -104,7 +99,6 @@ func attemptTcpDialer(
 		},
 		Timeout:         timeout, // Set the connection timeout
 		KeepAliveConfig: net.KeepAliveConfig{Enable: true, Interval: keepAlive, Count: 9, Idle: 0},
-		LocalAddr:       localTCPAddr,
 	}
 
 	// Dial the TCP connection with a timeout

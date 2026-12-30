@@ -1,0 +1,8 @@
+[server]
+mode = "direct"
+transport = "tcp"
+bind_addr = "192.0.2.1:8443"
+target_addr = "127.0.0.1:8000"
+token = ""
+tls_cert = "server.crt"
+tls_key = "server.key"

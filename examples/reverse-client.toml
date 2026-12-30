@@ -1,0 +1,6 @@
+[client]
+mode = "reverse"
+transport = "tcp"
+remote_addr = "192.0.2.2:8443"
+skip_optz = true
+token = ""

@@ -4,11 +4,11 @@ import (
 	"context"
 	"time"
 
-	"github.com/musix/backhaul/internal/utils"
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils"
 
-	"github.com/musix/backhaul/config"
+	"github.com/hoseinlolready/Backhaul-V2/config"
 
-	"github.com/musix/backhaul/internal/client/transport"
+	"github.com/hoseinlolready/Backhaul-V2/internal/client/transport"
 
 	"net/http"
 	_ "net/http/pprof"
@@ -47,8 +47,9 @@ func (c *Client) Start() {
 	c.logger.Infof("client with remote address %s started successfully", c.config.RemoteAddr)
 
 	switch c.config.Transport {
-	case config.TCP:
+	case config.TCP, config.GRE:
 		tcpConfig := &transport.TcpConfig{
+			GREInterface:   c.config.GREInterface,
 			RemoteAddr:     c.config.RemoteAddr,
 			Nodelay:        c.config.Nodelay,
 			KeepAlive:      time.Duration(c.config.Keepalive) * time.Second,
@@ -56,9 +57,6 @@ func (c *Client) Start() {
 			DialTimeOut:    time.Duration(c.config.DialTimeout) * time.Second,
 			ConnPoolSize:   c.config.ConnectionPool,
 			Token:          c.config.Token,
-			Sniffer:        c.config.Sniffer,
-			WebPort:        c.config.WebPort,
-			SnifferLog:     c.config.SnifferLog,
 			AggressivePool: c.config.AggressivePool,
 			MSS:            c.config.MSS,
 			SO_RCVBUF:      c.config.SO_RCVBUF,
@@ -80,9 +78,6 @@ func (c *Client) Start() {
 			MaxFrameSize:     c.config.MaxFrameSize,
 			MaxReceiveBuffer: c.config.MaxReceiveBuffer,
 			MaxStreamBuffer:  c.config.MaxStreamBuffer,
-			Sniffer:          c.config.Sniffer,
-			WebPort:          c.config.WebPort,
-			SnifferLog:       c.config.SnifferLog,
 			AggressivePool:   c.config.AggressivePool,
 			MSS:              c.config.MSS,
 			SO_RCVBUF:        c.config.SO_RCVBUF,
@@ -100,9 +95,6 @@ func (c *Client) Start() {
 			DialTimeOut:    time.Duration(c.config.DialTimeout) * time.Second,
 			ConnPoolSize:   c.config.ConnectionPool,
 			Token:          c.config.Token,
-			Sniffer:        c.config.Sniffer,
-			WebPort:        c.config.WebPort,
-			SnifferLog:     c.config.SnifferLog,
 			Mode:           c.config.Transport,
 			AggressivePool: c.config.AggressivePool,
 			EdgeIP:         c.config.EdgeIP,
@@ -123,30 +115,12 @@ func (c *Client) Start() {
 			MaxFrameSize:     c.config.MaxFrameSize,
 			MaxReceiveBuffer: c.config.MaxReceiveBuffer,
 			MaxStreamBuffer:  c.config.MaxStreamBuffer,
-			Sniffer:          c.config.Sniffer,
-			WebPort:          c.config.WebPort,
-			SnifferLog:       c.config.SnifferLog,
 			Mode:             c.config.Transport,
 			AggressivePool:   c.config.AggressivePool,
 			EdgeIP:           c.config.EdgeIP,
 		}
 		wsMuxClient := transport.NewWSMuxClient(c.ctx, wsMuxConfig, c.logger)
 		go wsMuxClient.Start()
-
-	case config.UDP:
-		udpConfig := &transport.UdpConfig{
-			RemoteAddr:     c.config.RemoteAddr,
-			RetryInterval:  time.Duration(c.config.RetryInterval) * time.Second,
-			DialTimeOut:    time.Duration(c.config.DialTimeout) * time.Second,
-			ConnPoolSize:   c.config.ConnectionPool,
-			Token:          c.config.Token,
-			Sniffer:        c.config.Sniffer,
-			WebPort:        c.config.WebPort,
-			SnifferLog:     c.config.SnifferLog,
-			AggressivePool: c.config.AggressivePool,
-		}
-		udpClient := transport.NewUDPClient(c.ctx, udpConfig, c.logger)
-		go udpClient.Start()
 
 	default:
 		c.logger.Fatal("invalid transport type: ", c.config.Transport)

@@ -13,11 +13,14 @@ import (
 
 // listenWithBuffers creates a TCP listener with specified SO_RCVBUF and SO_SNDBUF sizes.
 // It returns a net.Listener and an error if any.
-func ListenWithBuffers(network, address string, rcvBufSize, sndBufSize, mss int, keepAlivePeriod time.Duration, dis_nodelay bool) (net.Listener, error) {
+func ListenWithBuffers(network, address string, rcvBufSize, sndBufSize, mss int, keepAlivePeriod time.Duration, dis_nodelay bool, device string) (net.Listener, error) {
 	// Options
 	listenerCfg := &net.ListenConfig{
 		Control: func(network, address string, s syscall.RawConn) error {
 			// Set socket options for SO_REUSEADDR and SO_REUSEPORT
+			if err := DeviceControl(device)(network, address, s); err != nil {
+				return err
+			}
 			err := ReusePortControl(network, address, s)
 			if err != nil {
 				return err

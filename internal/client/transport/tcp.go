@@ -2,17 +2,15 @@ package transport
 
 import (
 	"context"
-	"fmt"
 	"net"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/musix/backhaul/internal/utils"
-	"github.com/musix/backhaul/internal/utils/handlers"
-	"github.com/musix/backhaul/internal/utils/network"
-	"github.com/musix/backhaul/internal/web"
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils"
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils/handlers"
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils/network"
 
 	"github.com/sirupsen/logrus"
 )
@@ -24,24 +22,20 @@ type TcpTransport struct {
 	cancel          context.CancelFunc
 	logger          *logrus.Logger
 	controlChannel  net.Conn
-	usageMonitor    *web.Usage
 	restartMutex    sync.Mutex
 	poolConnections int32
 	loadConnections int32
 	controlFlow     chan struct{}
 }
 type TcpConfig struct {
+	GREInterface   string
 	RemoteAddr     string
 	Token          string
-	SnifferLog     string
-	TunnelStatus   string
 	KeepAlive      time.Duration
 	RetryInterval  time.Duration
 	DialTimeOut    time.Duration
 	ConnPoolSize   int
-	WebPort        int
 	Nodelay        bool
-	Sniffer        bool
 	AggressivePool bool
 	MSS            int
 	SO_RCVBUF      int
@@ -60,7 +54,6 @@ func NewTCPClient(parentCtx context.Context, config *TcpConfig, logger *logrus.L
 		cancel:          cancel,
 		logger:          logger,
 		controlChannel:  nil, // will be set when a control connection is established
-		usageMonitor:    web.NewDataStore(fmt.Sprintf(":%v", config.WebPort), ctx, config.SnifferLog, config.Sniffer, &config.TunnelStatus, logger),
 		poolConnections: 0,
 		loadConnections: 0,
 		controlFlow:     make(chan struct{}, 100),
@@ -70,12 +63,6 @@ func NewTCPClient(parentCtx context.Context, config *TcpConfig, logger *logrus.L
 }
 
 func (c *TcpTransport) Start() {
-	if c.config.WebPort > 0 {
-		go c.usageMonitor.Monitor()
-	}
-
-	c.config.TunnelStatus = "Disconnected (TCP)"
-
 	go c.channelDialer()
 }
 func (c *TcpTransport) Restart() {
@@ -108,8 +95,6 @@ func (c *TcpTransport) Restart() {
 
 	// Re-initialize variables
 	c.controlChannel = nil
-	c.usageMonitor = web.NewDataStore(fmt.Sprintf(":%v", c.config.WebPort), ctx, c.config.SnifferLog, c.config.Sniffer, &c.config.TunnelStatus, c.logger)
-	c.config.TunnelStatus = ""
 	c.poolConnections = 0
 	c.loadConnections = 0
 	c.controlFlow = make(chan struct{}, 100)
@@ -129,7 +114,7 @@ func (c *TcpTransport) channelDialer() {
 			return
 		default:
 			//set default behaviour of control channel to nodelay, also using default buffer parameters
-			tunnelTCPConn, err := network.TcpDialer(c.ctx, c.config.RemoteAddr, "", c.config.DialTimeOut, c.config.KeepAlive, true, 3, 0, 0, 0)
+			tunnelTCPConn, err := network.TcpDialer(c.ctx, c.config.RemoteAddr, c.config.GREInterface, c.config.DialTimeOut, c.config.KeepAlive, true, 3, 0, 0, 0)
 			if err != nil {
 				c.logger.Errorf("channel dialer: %v", err)
 				time.Sleep(c.config.RetryInterval)
@@ -170,14 +155,13 @@ func (c *TcpTransport) channelDialer() {
 				c.controlChannel = tunnelTCPConn
 				c.logger.Info("control channel established successfully")
 
-				c.config.TunnelStatus = "Connected (TCP)"
 				go c.poolMaintainer()
 				go c.channelHandler()
 
 				return
 
 			} else {
-				c.logger.Errorf("invalid token received. Expected: %s, Received: %s. Retrying...", c.config.Token, message)
+				c.logger.Error("invalid token received, retrying")
 				tunnelTCPConn.Close() // Close connection if the token is invalid
 				time.Sleep(c.config.RetryInterval)
 				continue
@@ -294,21 +278,10 @@ func (c *TcpTransport) channelHandler() {
 					go c.tunnelDialer()
 				}
 
-			case utils.SG_HB:
-				c.logger.Debug("heartbeat signal received successfully")
-
 			case utils.SG_Closed:
 				c.logger.Warn("control channel has been closed by the server")
 				go c.Restart()
 				return
-
-			case utils.SG_RTT:
-				err := utils.SendBinaryByte(c.controlChannel, utils.SG_RTT)
-				if err != nil {
-					c.logger.Error("failed to send RTT signal, restarting client: ", err)
-					go c.Restart()
-					return
-				}
 
 			default:
 				c.logger.Errorf("unexpected response from channel: %v.", msg)
@@ -324,7 +297,7 @@ func (c *TcpTransport) tunnelDialer() {
 	c.logger.Debugf("initiating new connection to tunnel server at %s", c.config.RemoteAddr)
 
 	// Dial to the tunnel server
-	tcpConn, err := network.TcpDialer(c.ctx, c.config.RemoteAddr, "", c.config.DialTimeOut, c.config.KeepAlive, c.config.Nodelay, 3, c.config.SO_RCVBUF, c.config.SO_SNDBUF, c.config.MSS)
+	tcpConn, err := network.TcpDialer(c.ctx, c.config.RemoteAddr, c.config.GREInterface, c.config.DialTimeOut, c.config.KeepAlive, c.config.Nodelay, 3, c.config.SO_RCVBUF, c.config.SO_SNDBUF, c.config.MSS)
 	if err != nil {
 		c.logger.Error("tunnel server dialer: ", err)
 
@@ -347,7 +320,7 @@ func (c *TcpTransport) tunnelDialer() {
 	}
 
 	// Extract the port from the received address
-	port, resolvedAddr, err := network.ResolveRemoteAddr(remoteAddr)
+	_, resolvedAddr, err := network.ResolveRemoteAddr(remoteAddr)
 	if err != nil {
 		c.logger.Infof("failed to resolve remote port: %v", err)
 		tcpConn.Close() // Close the connection on error
@@ -357,10 +330,7 @@ func (c *TcpTransport) tunnelDialer() {
 	switch transport {
 	case utils.SG_TCP:
 		// Dial local server using the received address
-		c.localDialer(tcpConn, resolvedAddr, port)
-
-	case utils.SG_UDP:
-		UDPDialer(tcpConn, resolvedAddr, c.logger, c.usageMonitor, port, c.config.Sniffer)
+		c.localDialer(tcpConn, resolvedAddr)
 
 	default:
 		c.logger.Error("undefined transport. close the connection.")
@@ -368,7 +338,7 @@ func (c *TcpTransport) tunnelDialer() {
 	}
 }
 
-func (c *TcpTransport) localDialer(tcpConn net.Conn, resolvedAddr string, port int) {
+func (c *TcpTransport) localDialer(tcpConn net.Conn, resolvedAddr string) {
 	var sendBuf, recvBuf int
 
 	if strings.Contains(resolvedAddr, "127.0.0.1") {
@@ -390,5 +360,5 @@ func (c *TcpTransport) localDialer(tcpConn net.Conn, resolvedAddr string, port i
 
 	c.logger.Debugf("connected to local address %s successfully", resolvedAddr)
 
-	handlers.TCPConnectionHandler(c.ctx, false, tcpConn, localConnection, c.logger, c.usageMonitor, port, c.config.Sniffer)
+	handlers.TCPConnectionHandler(c.ctx, false, tcpConn, localConnection, c.logger)
 }

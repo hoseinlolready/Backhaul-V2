@@ -1,0 +1,14 @@
+[server]
+mode = "direct"
+transport = "gre"
+gre_interface = "bhgre"
+bind_addr = "10.99.0.1:8443"
+target_addr = "127.0.0.1:8000"
+token = ""
+tls_cert = "server.crt"
+tls_key = "server.key"
+
+[gre]
+local = "192.0.2.1"
+remote = "192.0.2.2"
+address = "10.99.0.1/30"

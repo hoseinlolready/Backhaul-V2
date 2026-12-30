@@ -2,17 +2,15 @@ package transport
 
 import (
 	"context"
-	"fmt"
 	"net"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/musix/backhaul/internal/utils"
-	"github.com/musix/backhaul/internal/utils/handlers"
-	"github.com/musix/backhaul/internal/utils/network"
-	"github.com/musix/backhaul/internal/web"
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils"
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils/handlers"
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils/network"
 
 	"github.com/sirupsen/logrus"
 	"github.com/xtaci/smux"
@@ -26,7 +24,6 @@ type TcpMuxTransport struct {
 	cancel          context.CancelFunc
 	logger          *logrus.Logger
 	controlChannel  net.Conn
-	usageMonitor    *web.Usage
 	restartMutex    sync.Mutex
 	poolConnections int32
 	loadConnections int32
@@ -36,10 +33,7 @@ type TcpMuxTransport struct {
 type TcpMuxConfig struct {
 	RemoteAddr       string
 	Token            string
-	SnifferLog       string
-	TunnelStatus     string
 	Nodelay          bool
-	Sniffer          bool
 	KeepAlive        time.Duration
 	RetryInterval    time.Duration
 	DialTimeOut      time.Duration
@@ -48,7 +42,6 @@ type TcpMuxConfig struct {
 	MaxReceiveBuffer int
 	MaxStreamBuffer  int
 	ConnPoolSize     int
-	WebPort          int
 	AggressivePool   bool
 	MSS              int
 	SO_RCVBUF        int
@@ -63,8 +56,7 @@ func NewMuxClient(parentCtx context.Context, config *TcpMuxConfig, logger *logru
 	client := &TcpMuxTransport{
 		smuxConfig: &smux.Config{
 			Version:           config.MuxVersion,
-			KeepAliveInterval: 20 * time.Second,
-			KeepAliveTimeout:  40 * time.Second,
+			KeepAliveDisabled: true,
 			MaxFrameSize:      config.MaxFrameSize,
 			MaxReceiveBuffer:  config.MaxReceiveBuffer,
 			MaxStreamBuffer:   config.MaxStreamBuffer,
@@ -75,7 +67,6 @@ func NewMuxClient(parentCtx context.Context, config *TcpMuxConfig, logger *logru
 		cancel:          cancel,
 		logger:          logger,
 		controlChannel:  nil, // will be set when a control connection is established
-		usageMonitor:    web.NewDataStore(fmt.Sprintf(":%v", config.WebPort), ctx, config.SnifferLog, config.Sniffer, &config.TunnelStatus, logger),
 		poolConnections: 0,
 		loadConnections: 0,
 		controlFlow:     make(chan struct{}, 100),
@@ -85,12 +76,6 @@ func NewMuxClient(parentCtx context.Context, config *TcpMuxConfig, logger *logru
 }
 
 func (c *TcpMuxTransport) Start() {
-	if c.config.WebPort > 0 {
-		go c.usageMonitor.Monitor()
-	}
-
-	c.config.TunnelStatus = "Disconnected (TCPMUX)"
-
 	go c.channelDialer()
 }
 
@@ -124,8 +109,6 @@ func (c *TcpMuxTransport) Restart() {
 
 	// Re-initialize variables
 	c.controlChannel = nil
-	c.usageMonitor = web.NewDataStore(fmt.Sprintf(":%v", c.config.WebPort), ctx, c.config.SnifferLog, c.config.Sniffer, &c.config.TunnelStatus, c.logger)
-	c.config.TunnelStatus = ""
 	c.poolConnections = 0
 	c.loadConnections = 0
 	c.controlFlow = make(chan struct{}, 100)
@@ -185,14 +168,12 @@ func (c *TcpMuxTransport) channelDialer() {
 				c.controlChannel = tunnelConn
 				c.logger.Info("control channel established successfully")
 
-				c.config.TunnelStatus = "Connected (TCPMux)"
-
 				go c.poolMaintainer()
 				go c.channelHandler()
 
 				return
 			} else {
-				c.logger.Errorf("invalid token received. Expected: %s, Received: %s. Retrying...", c.config.Token, message)
+				c.logger.Error("invalid token received, retrying")
 				tunnelConn.Close() // Close connection if the token is invalid
 				time.Sleep(c.config.RetryInterval)
 				continue
@@ -310,9 +291,6 @@ func (c *TcpMuxTransport) channelHandler() {
 					go c.tunnelDialer()
 				}
 
-			case utils.SG_HB:
-				c.logger.Debug("heartbeat signal received successfully")
-
 			case utils.SG_Closed:
 				c.logger.Warn("control channel has been closed by the server")
 				go c.Restart()
@@ -383,7 +361,7 @@ func (c *TcpMuxTransport) handleSession(tunnelConn net.Conn) {
 
 func (c *TcpMuxTransport) localDialer(stream *smux.Stream, remoteAddr string) {
 	// Extract the port from the received address
-	port, resolvedAddr, err := network.ResolveRemoteAddr(remoteAddr)
+	_, resolvedAddr, err := network.ResolveRemoteAddr(remoteAddr)
 	if err != nil {
 		c.logger.Infof("failed to resolve remote port: %v", err)
 		stream.Close()
@@ -411,5 +389,5 @@ func (c *TcpMuxTransport) localDialer(stream *smux.Stream, remoteAddr string) {
 
 	c.logger.Debugf("connected to local address %s successfully", remoteAddr)
 
-	handlers.TCPConnectionHandler(c.ctx, false, stream, localConnection, c.logger, c.usageMonitor, int(port), c.config.Sniffer)
+	handlers.TCPConnectionHandler(c.ctx, false, stream, localConnection, c.logger)
 }

@@ -2,12 +2,14 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 
-	"github.com/musix/backhaul/config"
-	"github.com/musix/backhaul/internal/client"
-
-	"github.com/musix/backhaul/internal/server"
-	"github.com/musix/backhaul/internal/utils"
+	"github.com/hoseinlolready/Backhaul-V2/config"
+	"github.com/hoseinlolready/Backhaul-V2/internal/client"
+	"github.com/hoseinlolready/Backhaul-V2/internal/direct"
+	"github.com/hoseinlolready/Backhaul-V2/internal/server"
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils"
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils/network"
 
 	"github.com/BurntSushi/toml"
 )
@@ -25,6 +27,20 @@ func Run(configPath string, ctx context.Context) {
 
 	// Apply default values to the configuration
 	applyDefaults(cfg)
+
+	cleanup, err := prepareLink(cfg)
+	if err != nil {
+		logger.Fatalf("gre: %v", err)
+	}
+	defer cleanup()
+
+	if cfg.Server.Mode == "direct" || cfg.Client.Mode == "direct" {
+		if err := direct.Run(ctx, cfg); err != nil {
+			cleanup()
+			logger.Fatalf("direct: %v", err)
+		}
+		return
+	}
 
 	configType := ""
 	if cfg.Server.BindAddr != "" {
@@ -73,8 +89,74 @@ func Run(configPath string, ctx context.Context) {
 // loadConfig loads and parses the TOML configuration file.
 func loadConfig(configPath string) (*config.Config, error) {
 	var cfg config.Config
-	if _, err := toml.DecodeFile(configPath, &cfg); err != nil {
-		return &cfg, err
+	meta, err := toml.DecodeFile(configPath, &cfg)
+	if err != nil {
+		return nil, err
+	}
+	if meta.IsDefined("server") == meta.IsDefined("client") {
+		return nil, fmt.Errorf("configure one server or client per file")
+	}
+	for _, key := range meta.Undecoded() {
+		switch key.String() {
+		case "server.heartbeat", "server.accept_udp", "client.heartbeat", "client.accept_udp":
+			return nil, fmt.Errorf("%s has been removed", key)
+		}
+	}
+	if meta.IsDefined("server") && cfg.Server.BindAddr == "" {
+		return nil, fmt.Errorf("server.bind_addr is required")
+	}
+	if meta.IsDefined("client") && cfg.Client.RemoteAddr == "" {
+		return nil, fmt.Errorf("client.remote_addr is required")
+	}
+	mode, transport, device := cfg.Server.Mode, cfg.Server.Transport, cfg.Server.GREInterface
+	if meta.IsDefined("client") {
+		mode, transport, device = cfg.Client.Mode, cfg.Client.Transport, cfg.Client.GREInterface
+	}
+	switch mode {
+	case "", "reverse":
+		if cfg.Server.TargetAddr != "" || cfg.Client.LocalAddr != "" || cfg.Client.TLSCA != "" {
+			return nil, fmt.Errorf("local_addr, target_addr and tls_ca require direct mode")
+		}
+	case "direct":
+	default:
+		return nil, fmt.Errorf("unknown mode %q", mode)
+	}
+	if mode == "direct" && transport != config.GRE && transport != config.TCP {
+		return nil, fmt.Errorf("direct mode requires tcp or gre")
+	}
+	if transport == config.GRE {
+		if device == "" {
+			return nil, fmt.Errorf("gre_interface is required for gre")
+		}
+	} else if device != "" || cfg.GRE != nil {
+		return nil, fmt.Errorf("gre_interface requires transport gre")
+	}
+	switch transport {
+	case config.GRE, config.TCP, config.TCPMUX, config.WS, config.WSS, config.WSMUX, config.WSSMUX:
+	default:
+		return nil, fmt.Errorf("unsupported transport %q", transport)
 	}
 	return &cfg, nil
+}
+
+func prepareLink(cfg *config.Config) (func(), error) {
+	device := cfg.Client.GREInterface
+	if device == "" {
+		device = cfg.Server.GREInterface
+	}
+	if device == "" {
+		return func() {}, nil
+	}
+	if cfg.GRE == nil {
+		return func() {}, network.CheckGRE(device)
+	}
+	cleanup, err := network.CreateGRE(device, *cfg.GRE)
+	if err != nil {
+		return nil, err
+	}
+	return func() {
+		if err := cleanup(); err != nil {
+			logger.Warnf("remove %s: %v", device, err)
+		}
+	}, nil
 }

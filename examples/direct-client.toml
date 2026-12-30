@@ -1,0 +1,7 @@
+[client]
+mode = "direct"
+transport = "tcp"
+remote_addr = "192.0.2.1:8443"
+local_addr = "127.0.0.1:9000"
+token = ""
+tls_ca = "server.crt"

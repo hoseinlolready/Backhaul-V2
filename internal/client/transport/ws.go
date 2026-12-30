@@ -1,19 +1,16 @@
 package transport
 
 import (
-	"bytes"
 	"context"
-	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/musix/backhaul/config"
-	"github.com/musix/backhaul/internal/utils"
-	"github.com/musix/backhaul/internal/utils/handlers"
-	"github.com/musix/backhaul/internal/utils/network"
-	"github.com/musix/backhaul/internal/web"
+	"github.com/hoseinlolready/Backhaul-V2/config"
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils"
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils/handlers"
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils/network"
 
 	"github.com/gorilla/websocket"
 	"github.com/sirupsen/logrus"
@@ -27,7 +24,6 @@ type WsTransport struct {
 	logger          *logrus.Logger
 	controlChannel  *websocket.Conn
 	restartMutex    sync.Mutex
-	usageMonitor    *web.Usage
 	poolConnections int32
 	loadConnections int32
 	controlFlow     chan struct{}
@@ -35,15 +31,11 @@ type WsTransport struct {
 type WsConfig struct {
 	RemoteAddr     string
 	Token          string
-	SnifferLog     string
-	TunnelStatus   string
 	Nodelay        bool
-	Sniffer        bool
 	KeepAlive      time.Duration
 	RetryInterval  time.Duration
 	DialTimeOut    time.Duration
 	ConnPoolSize   int
-	WebPort        int
 	Mode           config.TransportType
 	AggressivePool bool
 	EdgeIP         string
@@ -61,7 +53,6 @@ func NewWSClient(parentCtx context.Context, config *WsConfig, logger *logrus.Log
 		cancel:          cancel,
 		logger:          logger,
 		controlChannel:  nil, // will be set when a control connection is established
-		usageMonitor:    web.NewDataStore(fmt.Sprintf(":%v", config.WebPort), ctx, config.SnifferLog, config.Sniffer, &config.TunnelStatus, logger),
 		poolConnections: 0,
 		loadConnections: 0,
 		controlFlow:     make(chan struct{}, 100),
@@ -72,11 +63,6 @@ func NewWSClient(parentCtx context.Context, config *WsConfig, logger *logrus.Log
 
 func (c *WsTransport) Start() {
 	// for  webui
-	if c.config.WebPort > 0 {
-		go c.usageMonitor.Monitor()
-	}
-
-	c.config.TunnelStatus = fmt.Sprintf("Disconnected (%s)", c.config.Mode)
 
 	go c.channelDialer()
 
@@ -111,8 +97,6 @@ func (c *WsTransport) Restart() {
 
 	// Re-initialize variables
 	c.controlChannel = nil
-	c.usageMonitor = web.NewDataStore(fmt.Sprintf(":%v", c.config.WebPort), ctx, c.config.SnifferLog, c.config.Sniffer, &c.config.TunnelStatus, c.logger)
-	c.config.TunnelStatus = ""
 	c.poolConnections = 0
 	c.loadConnections = 0
 	c.controlFlow = make(chan struct{}, 100)
@@ -139,8 +123,6 @@ func (c *WsTransport) channelDialer() {
 			}
 			c.controlChannel = tunnelWSConn
 			c.logger.Info("control channel established successfully")
-
-			c.config.TunnelStatus = fmt.Sprintf("Connected (%s)", c.config.Mode)
 
 			go c.poolMaintainer()
 			go c.channelHandler()
@@ -235,6 +217,9 @@ func (c *WsTransport) channelHandler() {
 					return
 				}
 
+				if len(msg) != 1 {
+					continue
+				}
 				msgChan <- msg[0]
 			}
 		}
@@ -258,17 +243,6 @@ func (c *WsTransport) channelHandler() {
 					c.logger.Debug("channel signal received, initiating tunnel dialer")
 					go c.tunnelDialer()
 				}
-
-			case utils.SG_HB:
-				c.logger.Debug("heartbeat signal received successfully")
-				// send heartbeat back
-				err := c.controlChannel.WriteMessage(websocket.BinaryMessage, []byte{utils.SG_HB})
-				if err != nil {
-					c.logger.Errorf("failed to send heartbeat: %v", msg)
-					go c.Restart()
-					return
-				}
-				c.logger.Trace("heartbeat signal sent successfully")
 
 			case utils.SG_Closed:
 				c.logger.Warn("control channel has been closed by the server")
@@ -314,31 +288,26 @@ func (c *WsTransport) tunnelDialer() {
 				return
 			}
 
-			if bytes.Equal(remoteAddrBytes, []byte{utils.SG_Ping}) {
-				c.logger.Trace("ping received from the server")
-				continue
-			}
-
 			// Decrement active connections
 			atomic.AddInt32(&c.poolConnections, -1)
 
 			remoteAddr := string(remoteAddrBytes)
 
 			// Extract the port from the received address
-			port, resolvedAddr, err := network.ResolveRemoteAddr(remoteAddr)
+			_, resolvedAddr, err := network.ResolveRemoteAddr(remoteAddr)
 			if err != nil {
 				c.logger.Infof("failed to resolve remote port: %v", err)
 				tunnelConn.Close() // Close the connection on error
 				return
 			}
 
-			c.localDialer(tunnelConn, resolvedAddr, port)
+			c.localDialer(tunnelConn, resolvedAddr)
 			return
 		}
 	}
 }
 
-func (c *WsTransport) localDialer(tunnelCon *websocket.Conn, remoteAddr string, port int) {
+func (c *WsTransport) localDialer(tunnelCon *websocket.Conn, remoteAddr string) {
 	var sendBuf, recvBuf int
 
 	if strings.Contains(remoteAddr, "127.0.0.1") {
@@ -359,5 +328,5 @@ func (c *WsTransport) localDialer(tunnelCon *websocket.Conn, remoteAddr string, 
 	}
 	c.logger.Debugf("connected to local address %s successfully", remoteAddr)
 
-	handlers.WSConnectionHandler(c.ctx, tunnelCon, localConnection, c.logger, c.usageMonitor, int(port), c.config.Sniffer)
+	handlers.WSConnectionHandler(c.ctx, tunnelCon, localConnection, c.logger)
 }

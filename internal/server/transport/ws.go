@@ -11,10 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/musix/backhaul/config"
-	"github.com/musix/backhaul/internal/utils"
-	"github.com/musix/backhaul/internal/utils/handlers"
-	"github.com/musix/backhaul/internal/web"
+	"github.com/hoseinlolready/Backhaul-V2/config"
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils"
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils/handlers"
 
 	"github.com/gorilla/websocket"
 	"github.com/sirupsen/logrus"
@@ -26,29 +25,23 @@ type WsTransport struct {
 	ctx            context.Context
 	cancel         context.CancelFunc
 	logger         *logrus.Logger
-	tunnelChannel  chan TunnelChannel
+	tunnelChannel  chan *websocket.Conn
 	localChannel   chan LocalTCPConn
 	reqNewConnChan chan struct{}
 	controlChannel *websocket.Conn
 	restartMutex   sync.Mutex
-	usageMonitor   *web.Usage
 }
 
 type WsConfig struct {
-	BindAddr     string
-	SnifferLog   string
-	TLSCertFile  string // Path to the TLS certificate file
-	TLSKeyFile   string // Path to the TLS key file
-	TunnelStatus string
-	Token        string
-	Ports        []string
-	Nodelay      bool
-	Sniffer      bool
-	KeepAlive    time.Duration
-	Heartbeat    time.Duration // in seconds
-	ChannelSize  int
-	WebPort      int
-	Mode         config.TransportType // ws or wss
+	BindAddr    string
+	TLSCertFile string // Path to the TLS certificate file
+	TLSKeyFile  string // Path to the TLS key file
+	Token       string
+	Ports       []string
+	Nodelay     bool
+	KeepAlive   time.Duration
+	ChannelSize int
+	Mode        config.TransportType // ws or wss
 
 }
 
@@ -63,11 +56,10 @@ func NewWSServer(parentCtx context.Context, config *WsConfig, logger *logrus.Log
 		ctx:            ctx,
 		cancel:         cancel,
 		logger:         logger,
-		tunnelChannel:  make(chan TunnelChannel, config.ChannelSize),
+		tunnelChannel:  make(chan *websocket.Conn, config.ChannelSize),
 		localChannel:   make(chan LocalTCPConn, config.ChannelSize),
 		reqNewConnChan: make(chan struct{}, config.ChannelSize),
 		controlChannel: nil, // will be set when a control connection is established
-		usageMonitor:   web.NewDataStore(fmt.Sprintf(":%v", config.WebPort), ctx, config.SnifferLog, config.Sniffer, &config.TunnelStatus, logger),
 	}
 
 	return server
@@ -75,11 +67,6 @@ func NewWSServer(parentCtx context.Context, config *WsConfig, logger *logrus.Log
 
 func (s *WsTransport) Start() {
 	// for  webui
-	if s.config.WebPort > 0 {
-		go s.usageMonitor.Monitor()
-	}
-
-	s.config.TunnelStatus = fmt.Sprintf("Disconnected (%s)", s.config.Mode)
 
 	go s.tunnelListener()
 
@@ -112,12 +99,10 @@ func (s *WsTransport) Restart() {
 	s.cancel = cancel
 
 	// Re-initialize variables
-	s.tunnelChannel = make(chan TunnelChannel, s.config.ChannelSize)
+	s.tunnelChannel = make(chan *websocket.Conn, s.config.ChannelSize)
 	s.localChannel = make(chan LocalTCPConn, s.config.ChannelSize)
 	s.reqNewConnChan = make(chan struct{}, s.config.ChannelSize)
 	s.controlChannel = nil
-	s.usageMonitor = web.NewDataStore(fmt.Sprintf(":%v", s.config.WebPort), ctx, s.config.SnifferLog, s.config.Sniffer, &s.config.TunnelStatus, s.logger)
-	s.config.TunnelStatus = ""
 
 	// set the log level again
 	s.logger.SetLevel(level)
@@ -126,9 +111,6 @@ func (s *WsTransport) Restart() {
 }
 
 func (s *WsTransport) channelHandler() {
-	ticker := time.NewTicker(s.config.Heartbeat)
-	defer ticker.Stop()
-
 	// Channel to receive the message or error
 	messageChan := make(chan byte, 10)
 
@@ -149,6 +131,9 @@ func (s *WsTransport) channelHandler() {
 					}
 					return
 				}
+				if len(msg) != 1 {
+					continue
+				}
 				messageChan <- msg[0]
 			}
 		}
@@ -167,24 +152,12 @@ func (s *WsTransport) channelHandler() {
 				return
 			}
 
-		case <-ticker.C:
-			err := s.controlChannel.WriteMessage(websocket.BinaryMessage, []byte{utils.SG_HB})
-			if err != nil {
-				s.logger.Errorf("failed to send heartbeat signal. Error: %v.", err)
-				go s.Restart()
-				return
-			}
-			s.logger.Debug("heartbeat signal sent successfully")
-
 		case msg, ok := <-messageChan:
 			if !ok {
 				s.logger.Error("channel closed, likely due to an error in WebSocket read")
 				return
 			}
 			switch msg {
-			case utils.SG_HB:
-				s.logger.Trace("heartbeat signal received successfully")
-
 			case utils.SG_Closed:
 				s.logger.Warn("control channel has been closed by the client")
 				s.Restart()
@@ -258,17 +231,10 @@ func (s *WsTransport) tunnelListener() {
 					go s.handleLoop()
 				}
 
-				s.config.TunnelStatus = fmt.Sprintf("Connected (%s)", s.config.Mode)
-
 			} else if strings.HasPrefix(r.URL.Path, "/tunnel") {
-				wsConn := TunnelChannel{
-					conn: conn,
-					ping: make(chan struct{}),
-					mu:   &sync.Mutex{},
-				}
+
 				select {
-				case s.tunnelChannel <- wsConn:
-					go s.keepAlive(&wsConn)
+				case s.tunnelChannel <- conn:
 					s.logger.Debugf("websocket connection accepted from %s", conn.RemoteAddr().String())
 				default:
 					s.logger.Warnf("websocket tunnel channel is full, closing connection from %s", conn.RemoteAddr().String())
@@ -502,51 +468,16 @@ func (s *WsTransport) handleLoop() {
 				case <-s.ctx.Done():
 					return
 				case tunnelConnection := <-s.tunnelChannel:
-					close(tunnelConnection.ping)
-					tunnelConnection.mu.Lock()
-					if err := tunnelConnection.conn.WriteMessage(websocket.TextMessage, []byte(localConn.remoteAddr)); err != nil {
+					if err := tunnelConnection.WriteMessage(websocket.TextMessage, []byte(localConn.remoteAddr)); err != nil {
 						s.logger.Debugf("%v", err) // failed to send port number
-						tunnelConnection.conn.Close()
+						tunnelConnection.Close()
 						continue loop
 					}
 					// Handle data exchange between connections
-					go handlers.WSConnectionHandler(s.ctx, tunnelConnection.conn, localConn.conn, s.logger, s.usageMonitor, localConn.conn.LocalAddr().(*net.TCPAddr).Port, s.config.Sniffer)
+					go handlers.WSConnectionHandler(s.ctx, tunnelConnection, localConn.conn, s.logger)
 					break loop
 				}
 			}
-		}
-	}
-}
-
-func (s *WsTransport) keepAlive(conn *TunnelChannel) {
-	ticker := time.NewTicker(s.config.Heartbeat) // Send periodic pings to the client
-
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-s.ctx.Done():
-			conn.conn.Close()
-			return
-		case <-conn.ping:
-			s.logger.Trace("ping channel closed")
-			return
-		case <-ticker.C:
-			// Try to acquire the lock without blocking
-			locked := conn.mu.TryLock()
-			if !locked {
-				// If the lock is held by another operation, stop the pingSender
-				s.logger.Trace("write operation in progress, stopping pingSender")
-				return
-			}
-
-			if err := conn.conn.WriteMessage(websocket.BinaryMessage, []byte{utils.SG_Ping}); err != nil {
-				conn.mu.Unlock()
-				conn.conn.Close()
-				return
-			}
-			conn.mu.Unlock()
-			s.logger.Trace("ping sent to the client")
 		}
 	}
 }

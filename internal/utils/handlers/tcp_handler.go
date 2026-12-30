@@ -6,11 +6,10 @@ import (
 	"io"
 	"net"
 
-	"github.com/musix/backhaul/internal/web"
 	"github.com/sirupsen/logrus"
 )
 
-func TCPConnectionHandler(ctx context.Context, proxyProtocol bool, from net.Conn, to net.Conn, logger *logrus.Logger, usage *web.Usage, remotePort int, sniffer bool) {
+func TCPConnectionHandler(ctx context.Context, proxyProtocol bool, from net.Conn, to net.Conn, logger *logrus.Logger) {
 	done := make(chan struct{})
 
 	// Write Proxy Protocol V2 Header
@@ -26,10 +25,10 @@ func TCPConnectionHandler(ctx context.Context, proxyProtocol bool, from net.Conn
 
 	go func() {
 		defer close(done)
-		transferData(from, to, logger, usage, remotePort, sniffer)
+		transferData(from, to, logger)
 	}()
 
-	transferData(to, from, logger, usage, remotePort, sniffer)
+	transferData(to, from, logger)
 
 	select {
 	case <-ctx.Done():
@@ -41,7 +40,7 @@ func TCPConnectionHandler(ctx context.Context, proxyProtocol bool, from net.Conn
 }
 
 // Using direct Read and Write for transferring data
-func transferData(from net.Conn, to net.Conn, logger *logrus.Logger, usage *web.Usage, remotePort int, sniffer bool) {
+func transferData(from net.Conn, to net.Conn, logger *logrus.Logger) {
 	buf := make([]byte, 16*1024) // 16K
 	for {
 		// Read data from the source connection
@@ -76,9 +75,6 @@ func transferData(from net.Conn, to net.Conn, logger *logrus.Logger, usage *web.
 		}
 
 		logger.Tracef("read data: %d bytes, written data: %d bytes", r, totalWritten)
-		if sniffer {
-			usage.AddOrUpdatePort(remotePort, uint64(totalWritten))
-		}
 	}
 
 }

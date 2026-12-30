@@ -12,10 +12,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/musix/backhaul/config" // for mode
-	"github.com/musix/backhaul/internal/utils"
-	"github.com/musix/backhaul/internal/utils/handlers"
-	"github.com/musix/backhaul/internal/web"
+	"github.com/hoseinlolready/Backhaul-V2/config" // for mode
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils"
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils/handlers"
 	"github.com/xtaci/smux"
 
 	"github.com/gorilla/websocket"
@@ -33,7 +32,6 @@ type WsMuxTransport struct {
 	localChannel   chan LocalTCPConn
 	reqNewConnChan chan struct{}
 	controlChannel *websocket.Conn
-	usageMonitor   *web.Usage
 	restartMutex   sync.Mutex
 	streamCounter  int32
 	sessionCounter int32
@@ -42,22 +40,17 @@ type WsMuxTransport struct {
 type WsMuxConfig struct {
 	BindAddr         string
 	Token            string
-	SnifferLog       string
 	TLSCertFile      string // Path to the TLS certificate file
 	TLSKeyFile       string // Path to the TLS key file
-	TunnelStatus     string
 	Ports            []string
 	Nodelay          bool
-	Sniffer          bool
 	KeepAlive        time.Duration
-	Heartbeat        time.Duration // in seconds
 	ChannelSize      int
 	MuxCon           int
 	MuxVersion       int
 	MaxFrameSize     int
 	MaxReceiveBuffer int
 	MaxStreamBuffer  int
-	WebPort          int
 	Mode             config.TransportType // ws or wss
 	ProxyProtocol    bool
 }
@@ -70,8 +63,7 @@ func NewWSMuxServer(parentCtx context.Context, config *WsMuxConfig, logger *logr
 	server := &WsMuxTransport{
 		smuxConfig: &smux.Config{
 			Version:           config.MuxVersion,
-			KeepAliveInterval: 20 * time.Second,
-			KeepAliveTimeout:  40 * time.Second,
+			KeepAliveDisabled: true,
 			MaxFrameSize:      config.MaxFrameSize,
 			MaxReceiveBuffer:  config.MaxReceiveBuffer,
 			MaxStreamBuffer:   config.MaxStreamBuffer,
@@ -87,7 +79,6 @@ func NewWSMuxServer(parentCtx context.Context, config *WsMuxConfig, logger *logr
 		streamCounter:  0,
 		sessionCounter: 0,
 		controlChannel: nil, // will be set when a control connection is established
-		usageMonitor:   web.NewDataStore(fmt.Sprintf(":%v", config.WebPort), ctx, config.SnifferLog, config.Sniffer, &config.TunnelStatus, logger),
 	}
 
 	return server
@@ -95,11 +86,6 @@ func NewWSMuxServer(parentCtx context.Context, config *WsMuxConfig, logger *logr
 
 func (s *WsMuxTransport) Start() {
 	// for  webui
-	if s.config.WebPort > 0 {
-		go s.usageMonitor.Monitor()
-	}
-
-	s.config.TunnelStatus = fmt.Sprintf("Disconnected (%s)", s.config.Mode)
 
 	go s.tunnelListener()
 
@@ -138,8 +124,6 @@ func (s *WsMuxTransport) Restart() {
 	s.localChannel = make(chan LocalTCPConn, s.config.ChannelSize)
 	s.reqNewConnChan = make(chan struct{}, s.config.ChannelSize)
 	s.controlChannel = nil
-	s.usageMonitor = web.NewDataStore(fmt.Sprintf(":%v", s.config.WebPort), ctx, s.config.SnifferLog, s.config.Sniffer, &s.config.TunnelStatus, s.logger)
-	s.config.TunnelStatus = ""
 	s.streamCounter = 0
 	s.sessionCounter = 0
 
@@ -150,9 +134,6 @@ func (s *WsMuxTransport) Restart() {
 }
 
 func (s *WsMuxTransport) channelHandler() {
-	ticker := time.NewTicker(s.config.Heartbeat)
-	defer ticker.Stop()
-
 	// Channel to receive the message or error
 	messageChan := make(chan byte, 10)
 
@@ -173,6 +154,9 @@ func (s *WsMuxTransport) channelHandler() {
 					}
 					return
 				}
+				if len(msg) != 1 {
+					continue
+				}
 				messageChan <- msg[0]
 			}
 		}
@@ -191,24 +175,12 @@ func (s *WsMuxTransport) channelHandler() {
 				return
 			}
 
-		case <-ticker.C:
-			err := s.controlChannel.WriteMessage(websocket.BinaryMessage, []byte{utils.SG_HB})
-			if err != nil {
-				s.logger.Errorf("failed to send heartbeat signal. Error: %v.", err)
-				go s.Restart()
-				return
-			}
-			s.logger.Debug("heartbeat signal sent successfully")
-
 		case msg, ok := <-messageChan:
 			if !ok {
 				s.logger.Error("channel closed, likely due to an error in WebSocket read")
 				return
 			}
 			switch msg {
-			case utils.SG_HB:
-				s.logger.Trace("heartbeat signal received successfully")
-
 			case utils.SG_Closed:
 				s.logger.Warn("control channel has been closed by the client")
 				s.Restart()
@@ -282,8 +254,6 @@ func (s *WsMuxTransport) tunnelListener() {
 				for i := 0; i < numCPU; i++ {
 					go s.handleLoop()
 				}
-
-				s.config.TunnelStatus = fmt.Sprintf("Connected (%s)", s.config.Mode)
 
 			} else if strings.HasPrefix(r.URL.Path, "/tunnel") {
 				session, err := smux.Client(conn.NetConn(), s.smuxConfig)
@@ -567,7 +537,7 @@ func (s *WsMuxTransport) handleSession(session *smux.Session) {
 
 			// Handle data exchange between connections
 			go func() {
-				handlers.TCPConnectionHandler(s.ctx, s.config.ProxyProtocol, incomingConn.conn, stream, s.logger, s.usageMonitor, incomingConn.conn.LocalAddr().(*net.TCPAddr).Port, s.config.Sniffer)
+				handlers.TCPConnectionHandler(s.ctx, s.config.ProxyProtocol, incomingConn.conn, stream, s.logger)
 				atomic.AddInt32(&s.streamCounter, -1)
 				<-counter // read signal from the channel
 			}()

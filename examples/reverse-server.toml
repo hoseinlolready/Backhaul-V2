@@ -1,0 +1,7 @@
+[server]
+mode = "reverse"
+transport = "tcp"
+bind_addr = "192.0.2.2:8443"
+ports = ["127.0.0.1:9000=127.0.0.1:8000"]
+skip_optz = true
+token = ""

@@ -11,10 +11,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/musix/backhaul/internal/utils"
-	"github.com/musix/backhaul/internal/utils/handlers"
-	"github.com/musix/backhaul/internal/utils/network"
-	"github.com/musix/backhaul/internal/web"
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils"
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils/handlers"
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils/network"
 
 	"github.com/sirupsen/logrus"
 	"github.com/xtaci/smux"
@@ -32,7 +31,6 @@ type TcpMuxTransport struct {
 	localChannel     chan LocalTCPConn
 	reqNewConnChan   chan struct{}
 	controlChannel   net.Conn
-	usageMonitor     *web.Usage
 	restartMutex     sync.Mutex
 	streamCounter    int32
 	sessionCounter   int32
@@ -40,21 +38,16 @@ type TcpMuxTransport struct {
 
 type TcpMuxConfig struct {
 	BindAddr         string
-	TunnelStatus     string
-	SnifferLog       string
 	Token            string
 	Ports            []string
 	Nodelay          bool
-	Sniffer          bool
 	ChannelSize      int
 	MuxCon           int
 	MuxVersion       int
 	MaxFrameSize     int
 	MaxReceiveBuffer int
 	MaxStreamBuffer  int
-	WebPort          int
 	KeepAlive        time.Duration
-	Heartbeat        time.Duration // in seconds
 	MSS              int
 	SO_RCVBUF        int
 	SO_SNDBUF        int
@@ -69,8 +62,7 @@ func NewTcpMuxServer(parentCtx context.Context, config *TcpMuxConfig, logger *lo
 	server := &TcpMuxTransport{
 		smuxConfig: &smux.Config{
 			Version:           config.MuxVersion,
-			KeepAliveInterval: 20 * time.Second,
-			KeepAliveTimeout:  40 * time.Second,
+			KeepAliveDisabled: true,
 			MaxFrameSize:      config.MaxFrameSize,
 			MaxReceiveBuffer:  config.MaxReceiveBuffer,
 			MaxStreamBuffer:   config.MaxStreamBuffer,
@@ -87,24 +79,17 @@ func NewTcpMuxServer(parentCtx context.Context, config *TcpMuxConfig, logger *lo
 		controlChannel:   nil, // will be set when a control connection is established
 		streamCounter:    0,
 		sessionCounter:   0,
-		usageMonitor:     web.NewDataStore(fmt.Sprintf(":%v", config.WebPort), ctx, config.SnifferLog, config.Sniffer, &config.TunnelStatus, logger),
 	}
 
 	return server
 }
 
 func (s *TcpMuxTransport) Start() {
-	if s.config.WebPort > 0 {
-		go s.usageMonitor.Monitor()
-	}
-	s.config.TunnelStatus = "Disconnected (TCPMux)"
-
 	go s.tunnelListener()
 
 	s.channelHandshake()
 
 	if s.controlChannel != nil {
-		s.config.TunnelStatus = "Connected (TCPMux)"
 
 		numCPU := runtime.NumCPU()
 		if numCPU > 4 {
@@ -156,8 +141,6 @@ func (s *TcpMuxTransport) Restart() {
 	s.reqNewConnChan = make(chan struct{}, s.config.ChannelSize)
 	s.handshakeChannel = make(chan net.Conn)
 	s.controlChannel = nil
-	s.usageMonitor = web.NewDataStore(fmt.Sprintf(":%v", s.config.WebPort), ctx, s.config.SnifferLog, s.config.Sniffer, &s.config.TunnelStatus, s.logger)
-	s.config.TunnelStatus = ""
 	s.streamCounter = 0
 	s.sessionCounter = 0
 
@@ -198,7 +181,7 @@ func (s *TcpMuxTransport) channelHandshake() {
 			conn.SetReadDeadline(time.Time{})
 
 			if msg != s.config.Token {
-				s.logger.Warnf("invalid security token received: %s", msg)
+				s.logger.Warn("invalid security token received")
 				conn.Close()
 				continue
 			}
@@ -230,9 +213,6 @@ func (s *TcpMuxTransport) channelHandshake() {
 }
 
 func (s *TcpMuxTransport) channelHandler() {
-	ticker := time.NewTicker(s.config.Heartbeat)
-	defer ticker.Stop()
-
 	// Channel to receive the message or error
 	messageChan := make(chan byte, 1)
 
@@ -262,15 +242,6 @@ func (s *TcpMuxTransport) channelHandler() {
 				return
 			}
 
-		case <-ticker.C:
-			err := utils.SendBinaryByte(s.controlChannel, utils.SG_HB)
-			if err != nil {
-				s.logger.Error("failed to send heartbeat signal")
-				go s.Restart()
-				return
-			}
-			s.logger.Trace("heartbeat signal sent successfully")
-
 		case message, ok := <-messageChan:
 			if !ok {
 				s.logger.Error("channel closed, likely due to an error in TCP read")
@@ -294,7 +265,7 @@ func (s *TcpMuxTransport) tunnelListener() {
 		s.config.SO_SNDBUF,
 		s.config.MSS,
 		s.config.KeepAlive,
-		!s.config.Nodelay,
+		!s.config.Nodelay, "",
 	)
 	if err != nil {
 		s.logger.Fatalf("failed to start listener on %s: %v", s.config.BindAddr, err)
@@ -606,7 +577,7 @@ func (s *TcpMuxTransport) handleSession(session *smux.Session) {
 
 			// Handle data exchange between connections
 			go func() {
-				handlers.TCPConnectionHandler(s.ctx, s.config.ProxyProtocol, incomingConn.conn, stream, s.logger, s.usageMonitor, incomingConn.conn.LocalAddr().(*net.TCPAddr).Port, s.config.Sniffer)
+				handlers.TCPConnectionHandler(s.ctx, s.config.ProxyProtocol, incomingConn.conn, stream, s.logger)
 				atomic.AddInt32(&s.streamCounter, -1)
 				<-counter // read signal from the channel
 			}()

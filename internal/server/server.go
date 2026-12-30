@@ -6,9 +6,9 @@ import (
 	_ "net/http/pprof"
 	"time"
 
-	"github.com/musix/backhaul/config"
-	"github.com/musix/backhaul/internal/server/transport"
-	"github.com/musix/backhaul/internal/utils"
+	"github.com/hoseinlolready/Backhaul-V2/config"
+	"github.com/hoseinlolready/Backhaul-V2/internal/server/transport"
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils"
 
 	"github.com/sirupsen/logrus"
 )
@@ -40,19 +40,15 @@ func (s *Server) Start() {
 	}
 
 	switch s.config.Transport {
-	case config.TCP:
+	case config.TCP, config.GRE:
 		tcpConfig := &transport.TcpConfig{
+			GREInterface:  s.config.GREInterface,
 			BindAddr:      s.config.BindAddr,
 			Nodelay:       s.config.Nodelay,
 			KeepAlive:     time.Duration(s.config.Keepalive) * time.Second,
-			Heartbeat:     time.Duration(s.config.Heartbeat) * time.Second,
 			Token:         s.config.Token,
 			ChannelSize:   s.config.ChannelSize,
 			Ports:         s.config.Ports,
-			Sniffer:       s.config.Sniffer,
-			WebPort:       s.config.WebPort,
-			SnifferLog:    s.config.SnifferLog,
-			AcceptUDP:     s.config.AcceptUDP,
 			MSS:           s.config.MSS,
 			SO_RCVBUF:     s.config.SO_RCVBUF,
 			SO_SNDBUF:     s.config.SO_SNDBUF,
@@ -67,7 +63,6 @@ func (s *Server) Start() {
 			BindAddr:         s.config.BindAddr,
 			Nodelay:          s.config.Nodelay,
 			KeepAlive:        time.Duration(s.config.Keepalive) * time.Second,
-			Heartbeat:        time.Duration(s.config.Heartbeat) * time.Second,
 			Token:            s.config.Token,
 			ChannelSize:      s.config.ChannelSize,
 			Ports:            s.config.Ports,
@@ -76,9 +71,6 @@ func (s *Server) Start() {
 			MaxFrameSize:     s.config.MaxFrameSize,
 			MaxReceiveBuffer: s.config.MaxReceiveBuffer,
 			MaxStreamBuffer:  s.config.MaxStreamBuffer,
-			Sniffer:          s.config.Sniffer,
-			WebPort:          s.config.WebPort,
-			SnifferLog:       s.config.SnifferLog,
 			MSS:              s.config.MSS,
 			SO_RCVBUF:        s.config.SO_RCVBUF,
 			SO_SNDBUF:        s.config.SO_SNDBUF,
@@ -93,13 +85,9 @@ func (s *Server) Start() {
 			BindAddr:    s.config.BindAddr,
 			Nodelay:     s.config.Nodelay,
 			KeepAlive:   time.Duration(s.config.Keepalive) * time.Second,
-			Heartbeat:   time.Duration(s.config.Heartbeat) * time.Second,
 			Token:       s.config.Token,
 			ChannelSize: s.config.ChannelSize,
 			Ports:       s.config.Ports,
-			Sniffer:     s.config.Sniffer,
-			WebPort:     s.config.WebPort,
-			SnifferLog:  s.config.SnifferLog,
 			Mode:        s.config.Transport,
 			TLSCertFile: s.config.TLSCertFile,
 			TLSKeyFile:  s.config.TLSKeyFile,
@@ -113,7 +101,6 @@ func (s *Server) Start() {
 			BindAddr:         s.config.BindAddr,
 			Nodelay:          s.config.Nodelay,
 			KeepAlive:        time.Duration(s.config.Keepalive) * time.Second,
-			Heartbeat:        time.Duration(s.config.Heartbeat) * time.Second,
 			Token:            s.config.Token,
 			ChannelSize:      s.config.ChannelSize,
 			Ports:            s.config.Ports,
@@ -122,9 +109,6 @@ func (s *Server) Start() {
 			MaxFrameSize:     s.config.MaxFrameSize,
 			MaxReceiveBuffer: s.config.MaxReceiveBuffer,
 			MaxStreamBuffer:  s.config.MaxStreamBuffer,
-			Sniffer:          s.config.Sniffer,
-			WebPort:          s.config.WebPort,
-			SnifferLog:       s.config.SnifferLog,
 			Mode:             s.config.Transport,
 			TLSCertFile:      s.config.TLSCertFile,
 			TLSKeyFile:       s.config.TLSKeyFile,
@@ -133,21 +117,6 @@ func (s *Server) Start() {
 
 		wsMuxServer := transport.NewWSMuxServer(s.ctx, wsMuxConfig, s.logger)
 		go wsMuxServer.Start()
-
-	case config.UDP:
-		udpConfig := &transport.UdpConfig{
-			BindAddr:    s.config.BindAddr,
-			Heartbeat:   time.Duration(s.config.Heartbeat) * time.Second,
-			Token:       s.config.Token,
-			ChannelSize: s.config.ChannelSize,
-			Ports:       s.config.Ports,
-			Sniffer:     s.config.Sniffer,
-			WebPort:     s.config.WebPort,
-			SnifferLog:  s.config.SnifferLog,
-		}
-
-		udpServer := transport.NewUDPServer(s.ctx, udpConfig, s.logger)
-		go udpServer.Start()
 
 	default:
 		s.logger.Fatal("invalid transport type: ", s.config.Transport)

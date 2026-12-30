@@ -10,8 +10,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/musix/backhaul/cmd"
-	"github.com/musix/backhaul/internal/utils"
+	"github.com/hoseinlolready/Backhaul-V2/cmd"
+	"github.com/hoseinlolready/Backhaul-V2/internal/utils"
 )
 
 var (
