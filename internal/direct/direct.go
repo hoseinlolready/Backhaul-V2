@@ -36,7 +36,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	lc := net.ListenConfig{Control: network.DeviceControl(cfg.Server.GREInterface)}
+	lc := net.ListenConfig{Control: network.DeviceControl(cfg.Server.TunnelInterface)}
 	listener, err := lc.Listen(ctx, "tcp", ep.listen)
 	if err != nil {
 		return err
@@ -63,10 +63,10 @@ func configure(cfg *config.Config) (*endpoint, error) {
 		ep.logger = utils.NewLogger(c.LogLevel)
 		ep.dialer.Timeout = time.Duration(c.DialTimeout) * time.Second
 		transport = c.Transport
-		ep.dialer.Control = network.DeviceControl(c.GREInterface)
+		ep.dialer.Control = network.DeviceControl(c.TunnelInterface)
 	}
-	if transport != config.TCP && transport != config.GRE {
-		return nil, errors.New("direct mode requires tcp or gre")
+	if transport != config.TCP && transport != config.GRE && transport != config.ICMP {
+		return nil, errors.New("direct mode requires tcp, gre or icmp")
 	}
 	if len(strings.TrimSpace(ep.token)) < 16 || len(ep.token) > 1024 {
 		return nil, errors.New("direct token must be 16 to 1024 bytes")

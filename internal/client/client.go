@@ -47,20 +47,20 @@ func (c *Client) Start() {
 	c.logger.Infof("client with remote address %s started successfully", c.config.RemoteAddr)
 
 	switch c.config.Transport {
-	case config.TCP, config.GRE:
+	case config.TCP, config.GRE, config.ICMP:
 		tcpConfig := &transport.TcpConfig{
-			GREInterface:   c.config.GREInterface,
-			RemoteAddr:     c.config.RemoteAddr,
-			Nodelay:        c.config.Nodelay,
-			KeepAlive:      time.Duration(c.config.Keepalive) * time.Second,
-			RetryInterval:  time.Duration(c.config.RetryInterval) * time.Second,
-			DialTimeOut:    time.Duration(c.config.DialTimeout) * time.Second,
-			ConnPoolSize:   c.config.ConnectionPool,
-			Token:          c.config.Token,
-			AggressivePool: c.config.AggressivePool,
-			MSS:            c.config.MSS,
-			SO_RCVBUF:      c.config.SO_RCVBUF,
-			SO_SNDBUF:      c.config.SO_SNDBUF,
+			TunnelInterface: c.config.TunnelInterface,
+			RemoteAddr:      c.config.RemoteAddr,
+			Nodelay:         c.config.Nodelay,
+			KeepAlive:       time.Duration(c.config.Keepalive) * time.Second,
+			RetryInterval:   time.Duration(c.config.RetryInterval) * time.Second,
+			DialTimeOut:     time.Duration(c.config.DialTimeout) * time.Second,
+			ConnPoolSize:    c.config.ConnectionPool,
+			Token:           c.config.Token,
+			AggressivePool:  c.config.AggressivePool,
+			MSS:             c.config.MSS,
+			SO_RCVBUF:       c.config.SO_RCVBUF,
+			SO_SNDBUF:       c.config.SO_SNDBUF,
 		}
 		tcpClient := transport.NewTCPClient(c.ctx, tcpConfig, c.logger)
 		go tcpClient.Start()

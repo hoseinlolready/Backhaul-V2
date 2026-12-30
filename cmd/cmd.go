@@ -7,6 +7,7 @@ import (
 	"github.com/hoseinlolready/Backhaul-V2/config"
 	"github.com/hoseinlolready/Backhaul-V2/internal/client"
 	"github.com/hoseinlolready/Backhaul-V2/internal/direct"
+	"github.com/hoseinlolready/Backhaul-V2/internal/icmp"
 	"github.com/hoseinlolready/Backhaul-V2/internal/server"
 	"github.com/hoseinlolready/Backhaul-V2/internal/utils"
 	"github.com/hoseinlolready/Backhaul-V2/internal/utils/network"
@@ -33,6 +34,19 @@ func Run(configPath string, ctx context.Context) {
 		logger.Fatalf("gre: %v", err)
 	}
 	defer cleanup()
+
+	if cfg.ICMP != nil {
+		link, err := startICMP(ctx, cfg)
+		if err != nil {
+			logger.Fatalf("icmp: %v", err)
+		}
+		defer link.Close()
+		go func() {
+			if err := link.Wait(); err != nil {
+				logger.Fatalf("icmp: %v", err)
+			}
+		}()
+	}
 
 	if cfg.Server.Mode == "direct" || cfg.Client.Mode == "direct" {
 		if err := direct.Run(ctx, cfg); err != nil {
@@ -108,9 +122,9 @@ func loadConfig(configPath string) (*config.Config, error) {
 	if meta.IsDefined("client") && cfg.Client.RemoteAddr == "" {
 		return nil, fmt.Errorf("client.remote_addr is required")
 	}
-	mode, transport, device := cfg.Server.Mode, cfg.Server.Transport, cfg.Server.GREInterface
+	mode, transport, device := cfg.Server.Mode, cfg.Server.Transport, cfg.Server.TunnelInterface
 	if meta.IsDefined("client") {
-		mode, transport, device = cfg.Client.Mode, cfg.Client.Transport, cfg.Client.GREInterface
+		mode, transport, device = cfg.Client.Mode, cfg.Client.Transport, cfg.Client.TunnelInterface
 	}
 	switch mode {
 	case "", "reverse":
@@ -121,8 +135,8 @@ func loadConfig(configPath string) (*config.Config, error) {
 	default:
 		return nil, fmt.Errorf("unknown mode %q", mode)
 	}
-	if mode == "direct" && transport != config.GRE && transport != config.TCP {
-		return nil, fmt.Errorf("direct mode requires tcp or gre")
+	if mode == "direct" && transport != config.GRE && transport != config.TCP && transport != config.ICMP {
+		return nil, fmt.Errorf("direct mode requires tcp, gre or icmp")
 	}
 	if transport == config.GRE {
 		if device == "" {
@@ -131,8 +145,15 @@ func loadConfig(configPath string) (*config.Config, error) {
 	} else if device != "" || cfg.GRE != nil {
 		return nil, fmt.Errorf("gre_interface requires transport gre")
 	}
+	if transport == config.ICMP {
+		if _, err := icmpSettings(&cfg); err != nil {
+			return nil, err
+		}
+	} else if cfg.ICMP != nil {
+		return nil, fmt.Errorf("[icmp] requires transport icmp")
+	}
 	switch transport {
-	case config.GRE, config.TCP, config.TCPMUX, config.WS, config.WSS, config.WSMUX, config.WSSMUX:
+	case config.GRE, config.ICMP, config.TCP, config.TCPMUX, config.WS, config.WSS, config.WSMUX, config.WSSMUX:
 	default:
 		return nil, fmt.Errorf("unsupported transport %q", transport)
 	}
@@ -140,9 +161,9 @@ func loadConfig(configPath string) (*config.Config, error) {
 }
 
 func prepareLink(cfg *config.Config) (func(), error) {
-	device := cfg.Client.GREInterface
+	device := cfg.Client.TunnelInterface
 	if device == "" {
-		device = cfg.Server.GREInterface
+		device = cfg.Server.TunnelInterface
 	}
 	if device == "" {
 		return func() {}, nil
@@ -159,4 +180,29 @@ func prepareLink(cfg *config.Config) (func(), error) {
 			logger.Warnf("remove %s: %v", device, err)
 		}
 	}, nil
+}
+
+func icmpSettings(cfg *config.Config) (icmp.Settings, error) {
+	if cfg.Server.Transport == config.ICMP {
+		return icmp.Parse(cfg.ICMP, cfg.Server.BindAddr, true)
+	}
+	return icmp.Parse(cfg.ICMP, cfg.Client.RemoteAddr, false)
+}
+
+func startICMP(ctx context.Context, cfg *config.Config) (*icmp.Link, error) {
+	settings, err := icmpSettings(cfg)
+	if err != nil {
+		return nil, err
+	}
+	link, err := icmp.Start(ctx, settings)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Server.Transport == config.ICMP {
+		cfg.Server.TunnelInterface = link.Name
+	} else {
+		cfg.Client.TunnelInterface = link.Name
+	}
+	logger.Infof("icmp interface %s is up", link.Name)
+	return link, nil
 }

@@ -28,18 +28,18 @@ type TcpTransport struct {
 	controlFlow     chan struct{}
 }
 type TcpConfig struct {
-	GREInterface   string
-	RemoteAddr     string
-	Token          string
-	KeepAlive      time.Duration
-	RetryInterval  time.Duration
-	DialTimeOut    time.Duration
-	ConnPoolSize   int
-	Nodelay        bool
-	AggressivePool bool
-	MSS            int
-	SO_RCVBUF      int
-	SO_SNDBUF      int
+	TunnelInterface string
+	RemoteAddr      string
+	Token           string
+	KeepAlive       time.Duration
+	RetryInterval   time.Duration
+	DialTimeOut     time.Duration
+	ConnPoolSize    int
+	Nodelay         bool
+	AggressivePool  bool
+	MSS             int
+	SO_RCVBUF       int
+	SO_SNDBUF       int
 }
 
 func NewTCPClient(parentCtx context.Context, config *TcpConfig, logger *logrus.Logger) *TcpTransport {
@@ -114,7 +114,7 @@ func (c *TcpTransport) channelDialer() {
 			return
 		default:
 			//set default behaviour of control channel to nodelay, also using default buffer parameters
-			tunnelTCPConn, err := network.TcpDialer(c.ctx, c.config.RemoteAddr, c.config.GREInterface, c.config.DialTimeOut, c.config.KeepAlive, true, 3, 0, 0, 0)
+			tunnelTCPConn, err := network.TcpDialer(c.ctx, c.config.RemoteAddr, c.config.TunnelInterface, c.config.DialTimeOut, c.config.KeepAlive, true, 3, 0, 0, 0)
 			if err != nil {
 				c.logger.Errorf("channel dialer: %v", err)
 				time.Sleep(c.config.RetryInterval)
@@ -297,7 +297,7 @@ func (c *TcpTransport) tunnelDialer() {
 	c.logger.Debugf("initiating new connection to tunnel server at %s", c.config.RemoteAddr)
 
 	// Dial to the tunnel server
-	tcpConn, err := network.TcpDialer(c.ctx, c.config.RemoteAddr, c.config.GREInterface, c.config.DialTimeOut, c.config.KeepAlive, c.config.Nodelay, 3, c.config.SO_RCVBUF, c.config.SO_SNDBUF, c.config.MSS)
+	tcpConn, err := network.TcpDialer(c.ctx, c.config.RemoteAddr, c.config.TunnelInterface, c.config.DialTimeOut, c.config.KeepAlive, c.config.Nodelay, 3, c.config.SO_RCVBUF, c.config.SO_SNDBUF, c.config.MSS)
 	if err != nil {
 		c.logger.Error("tunnel server dialer: ", err)
 

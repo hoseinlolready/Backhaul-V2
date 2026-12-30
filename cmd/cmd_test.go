@@ -3,6 +3,7 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -32,6 +33,25 @@ func TestLoadConfig(t *testing.T) {
 			_, err := loadConfig(path)
 			if (err == nil) != tc.valid {
 				t.Fatalf("valid=%v, got %v", tc.valid, err)
+			}
+		})
+	}
+}
+
+func TestICMPConfigs(t *testing.T) {
+	for _, name := range []string{"direct-client", "direct-server", "reverse-client", "reverse-server"} {
+		t.Run(name, func(t *testing.T) {
+			source, err := os.ReadFile(filepath.Join("..", "examples", "icmp-"+name+".toml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "config.toml")
+			cfg := strings.Replace(string(source), "key = \"\"", "key = \""+strings.Repeat("12", 32)+"\"", 1)
+			if err := os.WriteFile(path, []byte(cfg), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := loadConfig(path); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

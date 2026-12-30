@@ -4,6 +4,7 @@ package config
 type TransportType string
 
 const (
+	ICMP   TransportType = "icmp"
 	GRE    TransportType = "gre"
 	TCP    TransportType = "tcp"
 	TCPMUX TransportType = "tcpmux"
@@ -15,7 +16,7 @@ const (
 
 // ServerConfig represents the configuration for the server.
 type ServerConfig struct {
-	GREInterface     string        `toml:"gre_interface"`
+	TunnelInterface  string        `toml:"gre_interface"`
 	Mode             string        `toml:"mode"`
 	TargetAddr       string        `toml:"target_addr"`
 	BindAddr         string        `toml:"bind_addr"`
@@ -44,7 +45,7 @@ type ServerConfig struct {
 
 // ClientConfig represents the configuration for the client.
 type ClientConfig struct {
-	GREInterface     string        `toml:"gre_interface"`
+	TunnelInterface  string        `toml:"gre_interface"`
 	Mode             string        `toml:"mode"`
 	LocalAddr        string        `toml:"local_addr"`
 	TLSCA            string        `toml:"tls_ca"`
@@ -77,9 +78,18 @@ type GREConfig struct {
 	Address string `toml:"address"`
 }
 
+type ICMPConfig struct {
+	Local   string `toml:"local"`
+	Remote  string `toml:"remote"`
+	Address string `toml:"address"`
+	Key     string `toml:"key"`
+	MTU     int    `toml:"mtu"`
+}
+
 // Config represents the complete configuration, including both server and client settings.
 type Config struct {
 	GRE    *GREConfig   `toml:"gre"`
+	ICMP   *ICMPConfig  `toml:"icmp"`
 	Server ServerConfig `toml:"server"`
 	Client ClientConfig `toml:"client"`
 }

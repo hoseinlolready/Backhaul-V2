@@ -1,0 +1,13 @@
+[client]
+mode = "direct"
+transport = "icmp"
+remote_addr = "10.99.0.1:8443"
+local_addr = "127.0.0.1:9000"
+token = ""
+tls_ca = "server.crt"
+
+[icmp]
+local = "192.0.2.2"
+remote = "192.0.2.1"
+address = "10.99.0.2/30"
+key = ""

@@ -31,17 +31,17 @@ type TcpTransport struct {
 }
 
 type TcpConfig struct {
-	GREInterface  string
-	BindAddr      string
-	Token         string
-	Ports         []string
-	Nodelay       bool
-	KeepAlive     time.Duration
-	ChannelSize   int
-	MSS           int
-	SO_RCVBUF     int
-	SO_SNDBUF     int
-	ProxyProtocol bool
+	TunnelInterface string
+	BindAddr        string
+	Token           string
+	Ports           []string
+	Nodelay         bool
+	KeepAlive       time.Duration
+	ChannelSize     int
+	MSS             int
+	SO_RCVBUF       int
+	SO_SNDBUF       int
+	ProxyProtocol   bool
 }
 
 func NewTCPServer(parentCtx context.Context, config *TcpConfig, logger *logrus.Logger) *TcpTransport {
@@ -238,7 +238,7 @@ func (s *TcpTransport) tunnelListener() {
 		s.config.SO_SNDBUF,
 		s.config.MSS,
 		s.config.KeepAlive,
-		!s.config.Nodelay, s.config.GREInterface,
+		!s.config.Nodelay, s.config.TunnelInterface,
 	)
 	if err != nil {
 		s.logger.Fatalf("failed to start listener on %s: %v", s.config.BindAddr, err)

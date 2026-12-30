@@ -40,19 +40,19 @@ func (s *Server) Start() {
 	}
 
 	switch s.config.Transport {
-	case config.TCP, config.GRE:
+	case config.TCP, config.GRE, config.ICMP:
 		tcpConfig := &transport.TcpConfig{
-			GREInterface:  s.config.GREInterface,
-			BindAddr:      s.config.BindAddr,
-			Nodelay:       s.config.Nodelay,
-			KeepAlive:     time.Duration(s.config.Keepalive) * time.Second,
-			Token:         s.config.Token,
-			ChannelSize:   s.config.ChannelSize,
-			Ports:         s.config.Ports,
-			MSS:           s.config.MSS,
-			SO_RCVBUF:     s.config.SO_RCVBUF,
-			SO_SNDBUF:     s.config.SO_SNDBUF,
-			ProxyProtocol: s.config.ProxyProtocol,
+			TunnelInterface: s.config.TunnelInterface,
+			BindAddr:        s.config.BindAddr,
+			Nodelay:         s.config.Nodelay,
+			KeepAlive:       time.Duration(s.config.Keepalive) * time.Second,
+			Token:           s.config.Token,
+			ChannelSize:     s.config.ChannelSize,
+			Ports:           s.config.Ports,
+			MSS:             s.config.MSS,
+			SO_RCVBUF:       s.config.SO_RCVBUF,
+			SO_SNDBUF:       s.config.SO_SNDBUF,
+			ProxyProtocol:   s.config.ProxyProtocol,
 		}
 
 		tcpServer := transport.NewTCPServer(s.ctx, tcpConfig, s.logger)
